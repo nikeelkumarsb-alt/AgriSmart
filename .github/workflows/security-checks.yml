@@ -30,4 +30,5 @@ jobs:
       - run: npm ci --prefix frontend
       - run: npm run build --prefix frontend
       - run: npm audit --prefix frontend --audit-level=high
-      - run: npx -y firebase-tools@16.0.1 emulators:exec --project demo-agrismart --only firestore "npm run test:rules --prefix frontend"
+      - run: npm exec --prefix frontend -- playwright install --with-deps chromium
+      - run: npx -y firebase-tools@16.0.1 emulators:exec --project demo-agrismart --only firestore,auth "npm run test:rules --prefix frontend && npm run test:browser --prefix frontend"
