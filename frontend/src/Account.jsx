@@ -1,11 +1,13 @@
 import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword, onIdTokenChanged, sendEmailVerification,
-  sendPasswordResetEmail, signInWithEmailAndPassword, signOut
+  sendPasswordResetEmail, signInWithEmailAndPassword, signOut,
+  GoogleAuthProvider, signInWithPopup, browserPopupRedirectResolver
 } from 'firebase/auth';
 import { auth } from './firebase';
 
 const genericError = 'Could not complete the request. Check your details or try again in a moment.';
+const verificationHelp = 'Look for a message from noreply@agrismart-nikeel-2026.firebaseapp.com. Check Spam and mark the email as Not spam if found.';
 
 export default function Account({ children }) {
   const [session, setSession] = useState(undefined);
@@ -33,7 +35,7 @@ export default function Account({ children }) {
       } else if (mode === 'signup') {
         const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await sendEmailVerification(result.user);
-        setMessage('Check your inbox and verify your email address.');
+        setMessage('Verification email sent. Check your inbox and Spam folder.');
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
@@ -49,6 +51,24 @@ export default function Account({ children }) {
     }
   }
 
+  async function googleSignIn() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+      setPassword('');
+    } catch (err) {
+      if (err.code === 'auth/popup-blocked') setError('Allow pop-ups for AgriSmart and try again.');
+      else if (err.code === 'auth/account-exists-with-different-credential') setError('This email already has an account. Sign in using its original method.');
+      else if (err.code !== 'auth/popup-closed-by-user') setError(genericError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function verify(action) {
     setBusy(true);
     setError('');
@@ -56,12 +76,12 @@ export default function Account({ children }) {
     try {
       if (action === 'resend') {
         await sendEmailVerification(session.user);
-        setMessage('Verification email sent.');
+        setMessage('Verification email sent. Check your inbox and Spam folder.');
       } else {
         await session.user.reload();
         await session.user.getIdToken(true);
         setSession({ user: session.user, verified: session.user.emailVerified });
-        if (!session.user.emailVerified) setError('Email is not verified yet. Check your inbox and spam folder.');
+        if (!session.user.emailVerified) setError('Email is not verified yet. Check your inbox and Spam folder, then mark the message as Not spam.');
       }
     } catch {
       setError(genericError);
@@ -95,9 +115,10 @@ export default function Account({ children }) {
       {!auth ? <><h2>Account service unavailable</h2><p>AgriSmart authentication is being configured. Try again later.</p></>
         : session === undefined ? <p role="status">Checking your session…</p>
         : session ? <>
-          <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p>
+          <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p><p className="muted">{verificationHelp}</p>
           <button className="primary" disabled={busy} onClick={() => verify('refresh')}>I've verified my email</button>
           <button className="account-link" disabled={busy} onClick={() => verify('resend')}>Resend email</button>
+          <button className="google-signin" type="button" disabled={busy} onClick={googleSignIn}>Continue with Google</button>
           <button className="account-link" onClick={logout}>Sign out</button>
         </> : <>
           <h2>{mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h2>
@@ -107,6 +128,7 @@ export default function Account({ children }) {
             {mode === 'signup' && <p className="muted">Use at least 12 characters.</p>}
             <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'}</button>
           </form>
+          {mode !== 'reset' && <button className="google-signin" type="button" disabled={busy} onClick={googleSignIn}>Continue with Google</button>}
           {mode === 'login' ? <>
             <button className="account-link" onClick={() => { setMode('signup'); setError(''); setMessage(''); }}>Create an account</button>
             <button className="account-link" onClick={() => { setMode('reset'); setError(''); setMessage(''); }}>Forgot password?</button>

@@ -1,4 +1,6 @@
 import os
+import requests
+from weather_fallback import normalize_met
 import time
 import unittest
 from unittest.mock import patch
@@ -61,6 +63,30 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["current"]["uv_index"], 3)
         self.assertEqual(self.client.get("/api/weather?lat=NaN&lon=77", headers=HEADERS).status_code, 400)
+
+    @patch("app.id_token.verify_firebase_token", return_value=CLAIMS)
+    @patch("app.met_forecast")
+    @patch("app.requests.get")
+    def test_weather_fallback(self, upstream, fallback, _verify):
+        upstream.return_value.raise_for_status.side_effect = requests.HTTPError("upstream blocked")
+        upstream.return_value.ok = False
+        payload = {"properties": {"timeseries": [
+            {"time": "2026-12-22T12:00:00Z", "data": {
+                "instant": {"details": {"air_temperature": 25, "wind_speed": 3}},
+                "next_1_hours": {"summary": {"symbol_code": "rain_day"},
+                                 "details": {"precipitation_amount": 2}}
+            }},
+            {"time": "2026-12-22T13:00:00Z", "data": {
+                "instant": {"details": {"air_temperature": 28}}
+            }}
+        ]}}
+        fallback.return_value = normalize_met(payload)
+        response = self.client.get("/api/weather?lat=12&lon=77", headers=HEADERS)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["source"], "MET Norway")
+        self.assertEqual(response.json["current"]["wind_speed_10m"], 10.8)
+        self.assertEqual(response.json["daily"]["temperature_2m_max"], [28])
+        self.assertIsNone(response.json["daily"]["precipitation_sum"][0])
 
     @patch("app.id_token.verify_firebase_token", return_value={**CLAIMS, "email_verified": False})
     def test_unverified_email(self, _verify):

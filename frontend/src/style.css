@@ -27,3 +27,5 @@
 .account-panel .primary{width:100%}.account-link{background:none;border:0;color:#285b39;text-decoration:underline;display:block;padding:10px 0;font:inherit;text-align:left}
 .account-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.account-signout{background:#edf4e9;color:#285b39;border:1px solid #d8e6d3;padding:8px 12px;border-radius:8px;white-space:nowrap}
 @media(max-width:760px){.account-shell{grid-template-columns:1fr;padding:24px 16px}.account-intro{padding:22px}.account-status{justify-content:flex-start}}
+
+.google-signin{width:100%;margin-top:12px;padding:12px;border:1px solid #c7d5c8;background:#fff;color:#234535;border-radius:8px;font-weight:700}.google-signin:hover{background:#edf4e9}.google-signin:disabled{opacity:.6;cursor:wait}
