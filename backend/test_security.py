@@ -33,6 +33,35 @@ class SecurityTests(unittest.TestCase):
             body = bad if isinstance(bad, list) else {**FIELD, **bad}
             self.assertEqual(self.client.post("/api/recommend", json=body, headers=HEADERS).status_code, 400)
 
+    @patch("app.id_token.verify_firebase_token", return_value=CLAIMS)
+    def test_existing_advisory_features(self, _verify):
+        crop_response = self.client.get("/api/crops?q=ragi", headers=HEADERS)
+        self.assertEqual(crop_response.status_code, 200)
+        self.assertEqual(crop_response.json[0]["id"], "ragi")
+        field = self.client.post("/api/field-recommend", json={**FIELD, "latitude": 12, "longitude": 77,
+                                "temperature": 28, "forecast_rain_7d": 25}, headers=HEADERS)
+        self.assertEqual(field.status_code, 200)
+        self.assertTrue(field.json["results"])
+        soil = {"crop_id": "ragi", "n": 35, "p": 25, "k": 30, "ph": 6.5}
+        self.assertEqual(self.client.post("/api/soil-analysis", json=soil, headers=HEADERS).status_code, 200)
+        fertilizer = self.client.post("/api/fertilizer-advice", json={**soil, "stage": "vegetative",
+                      "lab_ratings": {"n": "low", "p": "adequate", "k": "high"}}, headers=HEADERS)
+        self.assertEqual(fertilizer.status_code, 200)
+        self.assertTrue(fertilizer.json["market_products"])
+
+    @patch("app.id_token.verify_firebase_token", return_value=CLAIMS)
+    @patch("app.requests.get")
+    def test_weather_proxy(self, upstream, _verify):
+        forecast = upstream.return_value
+        forecast.ok = False
+        forecast.json.return_value = {"current": {"time": "2026-12-22T12:00", "weather_code": 0},
+                                       "hourly": {"time": ["2026-12-22T12:00"], "uv_index": [3]},
+                                       "daily": {"time": ["2026-12-22"]}}
+        response = self.client.get("/api/weather?lat=12&lon=77", headers=HEADERS)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["current"]["uv_index"], 3)
+        self.assertEqual(self.client.get("/api/weather?lat=NaN&lon=77", headers=HEADERS).status_code, 400)
+
     @patch("app.id_token.verify_firebase_token", return_value={**CLAIMS, "email_verified": False})
     def test_unverified_email(self, _verify):
         self.assertEqual(self.client.get("/api/crops", headers=HEADERS).status_code, 403)
