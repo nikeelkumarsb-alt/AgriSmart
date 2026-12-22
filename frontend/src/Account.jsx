@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import {
   createUserWithEmailAndPassword, onIdTokenChanged, sendEmailVerification,
-  sendPasswordResetEmail, signInWithEmailAndPassword, signOut
+  sendPasswordResetEmail, signInWithEmailAndPassword, signOut,
+  GoogleAuthProvider, signInWithPopup, browserPopupRedirectResolver
 } from 'firebase/auth';
 import { auth } from './firebase';
 
@@ -45,6 +46,24 @@ export default function Account({ children }) {
       } else {
         setError(err.code === 'auth/too-many-requests' ? 'Too many attempts. Try again later.' : genericError);
       }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function googleSignIn() {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      const provider = new GoogleAuthProvider();
+      provider.setCustomParameters({ prompt: 'select_account' });
+      await signInWithPopup(auth, provider, browserPopupRedirectResolver);
+      setPassword('');
+    } catch (err) {
+      if (err.code === 'auth/popup-blocked') setError('Allow pop-ups for AgriSmart and try again.');
+      else if (err.code === 'auth/account-exists-with-different-credential') setError('This email already has an account. Sign in using its original method.');
+      else if (err.code !== 'auth/popup-closed-by-user') setError(genericError);
     } finally {
       setBusy(false);
     }
@@ -99,6 +118,7 @@ export default function Account({ children }) {
           <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p><p className="muted">{verificationHelp}</p>
           <button className="primary" disabled={busy} onClick={() => verify('refresh')}>I've verified my email</button>
           <button className="account-link" disabled={busy} onClick={() => verify('resend')}>Resend email</button>
+          <button className="google-signin" type="button" disabled={busy} onClick={googleSignIn}>Continue with Google</button>
           <button className="account-link" onClick={logout}>Sign out</button>
         </> : <>
           <h2>{mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h2>
@@ -108,6 +128,7 @@ export default function Account({ children }) {
             {mode === 'signup' && <p className="muted">Use at least 12 characters.</p>}
             <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'}</button>
           </form>
+          {mode !== 'reset' && <button className="google-signin" type="button" disabled={busy} onClick={googleSignIn}>Continue with Google</button>}
           {mode === 'login' ? <>
             <button className="account-link" onClick={() => { setMode('signup'); setError(''); setMessage(''); }}>Create an account</button>
             <button className="account-link" onClick={() => { setMode('reset'); setError(''); setMessage(''); }}>Forgot password?</button>
