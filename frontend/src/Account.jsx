@@ -1,0 +1,119 @@
+import React, { useEffect, useState } from 'react';
+import {
+  createUserWithEmailAndPassword, onIdTokenChanged, sendEmailVerification,
+  sendPasswordResetEmail, signInWithEmailAndPassword, signOut
+} from 'firebase/auth';
+import { auth } from './firebase';
+
+const genericError = 'Could not complete the request. Check your details or try again in a moment.';
+
+export default function Account({ children }) {
+  const [session, setSession] = useState(undefined);
+  const [mode, setMode] = useState('login');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState('');
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!auth) return;
+    return onIdTokenChanged(auth, user => setSession(user ? { user, verified: user.emailVerified } : null));
+  }, []);
+
+  async function submit(event) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      if (mode === 'reset') {
+        await sendPasswordResetEmail(auth, email.trim());
+        setMessage('If an account exists for that email, you will receive a password reset link.');
+      } else if (mode === 'signup') {
+        const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        await sendEmailVerification(result.user);
+        setMessage('Check your inbox and verify your email address.');
+      } else {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      }
+      setPassword('');
+    } catch (err) {
+      if (mode === 'reset' && err.code === 'auth/user-not-found') {
+        setMessage('If an account exists for that email, you will receive a password reset link.');
+      } else {
+        setError(err.code === 'auth/too-many-requests' ? 'Too many attempts. Try again later.' : genericError);
+      }
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function verify(action) {
+    setBusy(true);
+    setError('');
+    setMessage('');
+    try {
+      if (action === 'resend') {
+        await sendEmailVerification(session.user);
+        setMessage('Verification email sent.');
+      } else {
+        await session.user.reload();
+        await session.user.getIdToken(true);
+        setSession({ user: session.user, verified: session.user.emailVerified });
+        if (!session.user.emailVerified) setError('Email is not verified yet. Check your inbox and spam folder.');
+      }
+    } catch {
+      setError(genericError);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function logout() {
+    setError('');
+    setMessage('');
+    setMode('login');
+    setPassword('');
+    try {
+      await signOut(auth);
+    } catch {
+      setError('Sign out failed. Please try again.');
+    }
+  }
+
+  if (session?.verified) return children(session.user, logout, error);
+
+  return <main className="account-shell">
+    <section className="account-intro">
+      <span className="logo">🌱</span>
+      <h1>AgriSmart</h1>
+      <p>Grow smarter. Farm sustainably.</p>
+      <p>Sign in to access crop recommendations, soil insights, weather and your private farm workspace.</p>
+    </section>
+    <section className="panel account-panel">
+      {!auth ? <><h2>Account service unavailable</h2><p>AgriSmart authentication is being configured. Try again later.</p></>
+        : session === undefined ? <p role="status">Checking your session…</p>
+        : session ? <>
+          <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p>
+          <button className="primary" disabled={busy} onClick={() => verify('refresh')}>I've verified my email</button>
+          <button className="account-link" disabled={busy} onClick={() => verify('resend')}>Resend email</button>
+          <button className="account-link" onClick={logout}>Sign out</button>
+        </> : <>
+          <h2>{mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h2>
+          <form onSubmit={submit}>
+            <label>Email address<input autoComplete="email" type="email" maxLength={254} required value={email} onChange={e => setEmail(e.target.value)}/></label>
+            {mode !== 'reset' && <label>Password<input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength={mode === 'signup' ? 12 : undefined} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)}/></label>}
+            {mode === 'signup' && <p className="muted">Use at least 12 characters.</p>}
+            <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'}</button>
+          </form>
+          {mode === 'login' ? <>
+            <button className="account-link" onClick={() => { setMode('signup'); setError(''); setMessage(''); }}>Create an account</button>
+            <button className="account-link" onClick={() => { setMode('reset'); setError(''); setMessage(''); }}>Forgot password?</button>
+          </> : <button className="account-link" onClick={() => { setMode('login'); setError(''); setMessage(''); setPassword(''); }}>Back to sign in</button>}
+        </>}
+      {error && <p role="alert" className="error">{error}</p>}
+      {message && <p role="status">{message}</p>}
+    </section>
+  </main>;
+}

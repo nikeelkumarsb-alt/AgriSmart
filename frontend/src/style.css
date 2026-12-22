@@ -18,3 +18,12 @@
 .diary-entry small { display: block; margin-top: 4px; }
 .diary-entry p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0 0; }
 .workspace textarea { width: 100%; resize: vertical; font: inherit; border: 1px solid #d8e4d9; border-radius: 8px; padding: 10px; }
+
+.account-shell{max-width:900px;margin:0 auto;padding:clamp(30px,8vw,100px) 20px;display:grid;grid-template-columns:1fr 1fr;align-items:start;gap:24px}
+.account-intro{background:#e9f0e3;border-radius:20px;padding:32px;color:#1c402c}
+.account-intro h1{font-size:36px;margin:8px 0}.account-intro p{line-height:1.6}
+.account-panel{margin:0;min-width:0}.account-panel h2{margin-top:0}.account-panel label{display:block;margin:16px 0}
+.account-panel input{width:100%;display:block;margin-top:6px}
+.account-panel .primary{width:100%}.account-link{background:none;border:0;color:#285b39;text-decoration:underline;display:block;padding:10px 0;font:inherit;text-align:left}
+.account-status{display:flex;gap:8px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.account-signout{background:#edf4e9;color:#285b39;border:1px solid #d8e6d3;padding:8px 12px;border-radius:8px;white-space:nowrap}
+@media(max-width:760px){.account-shell{grid-template-columns:1fr;padding:24px 16px}.account-intro{padding:22px}.account-status{justify-content:flex-start}}

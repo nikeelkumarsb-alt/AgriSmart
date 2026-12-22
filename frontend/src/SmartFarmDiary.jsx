@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { subscribeRecords, createRecord, updateRecord, removeRecord } from './privateData';
 
-const storageKey = 'agrismart:smart-diary:v1';
 const activities = ['Sowing', 'Irrigation', 'Fertilizer', 'Crop observation', 'Harvest', 'Other'];
 
 function today() {
@@ -9,19 +9,12 @@ function today() {
     .map(value => String(value).padStart(2, '0')).join('-');
 }
 
-function readDiary() {
-  try {
-    const entries = JSON.parse(localStorage.getItem(storageKey));
-    return Array.isArray(entries) ? entries : [];
-  } catch {
-    return [];
-  }
-}
-
-export default function SmartFarmDiary() {
-  const [entries, setEntries] = useState(readDiary);
+export default function SmartFarmDiary({ user }) {
+  const [entries, setEntries] = useState([]);
+  const [saving, setSaving] = useState(false);
   const [fieldFilter, setFieldFilter] = useState('');
   const [error, setError] = useState('');
+  useEffect(() => subscribeRecords(user, 'diary', setEntries, () => setError('Could not load your diary.')), [user.uid]);
   const fields = [...new Set(entries.map(entry => entry.field))].sort();
   const visible = entries.filter(entry => !fieldFilter || entry.field === fieldFilter);
   const date = today();
@@ -32,19 +25,7 @@ export default function SmartFarmDiary() {
   const overdue = pending.filter(entry => entry.date < date).length;
   const dueToday = pending.filter(entry => entry.date === date).length;
 
-  function save(next) {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(next));
-      setEntries(next);
-      setError('');
-      return true;
-    } catch {
-      setError('This browser could not save your diary. Check that local storage is enabled.');
-      return false;
-    }
-  }
-
-  function add(event) {
+  async function add(event) {
     event.preventDefault();
     const form = event.currentTarget;
     const data = new FormData(form);
@@ -54,18 +35,41 @@ export default function SmartFarmDiary() {
       return;
     }
     const entry = {
-      id: crypto.randomUUID(),
       field,
       crop: data.get('crop').trim(),
       date: data.get('date'),
       activity: data.get('activity'),
       notes: data.get('notes').trim(),
       plan: data.get('kind') === 'plan',
+      done: false,
+      completedDate: '',
     };
-    if (save([entry, ...entries])) {
+    setSaving(true);
+    setError('');
+    try {
+      await createRecord(user, 'diary', entry);
       setFieldFilter(field);
       form.reset();
+    } catch {
+      setError('Could not save your diary entry. Please retry.');
+    } finally {
+      setSaving(false);
     }
+  }
+
+  async function markDone(entry) {
+    setError('');
+    try {
+      await updateRecord(user, 'diary', entry.id, { done: true, completedDate: today() });
+    } catch {
+      setError('Could not mark the task done. Please retry.');
+    }
+  }
+
+  async function deleteEntry(entry) {
+    if (!window.confirm('Delete this diary entry?')) return;
+    try { await removeRecord(user, 'diary', entry.id); }
+    catch { setError('Could not delete the entry. Please retry.'); }
   }
 
   function renderEntry(entry) {
@@ -76,10 +80,9 @@ export default function SmartFarmDiary() {
           <small>{entry.completedDate ? 'Done ' + entry.completedDate + ' · Planned ' : ''}{entry.date}</small>
           {entry.notes && <p>{entry.notes}</p>}
         </div>
-        {entry.plan && !entry.done &&
-          <button type="button" onClick={() => save(entries.map(item =>
-            item.id === entry.id ? { ...item, done: true, completedDate: today() } : item
-          ))}>Mark done</button>}
+        <div>{entry.plan && !entry.done &&
+          <button type="button" onClick={() => markDone(entry)}>Mark done</button>}
+          <button type="button" onClick={() => deleteEntry(entry)}>Delete</button></div>
       </li>
     );
   }
@@ -90,7 +93,7 @@ export default function SmartFarmDiary() {
         <span className="eyebrow">FIELD PLANNER</span>
         <h2 id="diary-title">Smart Farm Diary</h2>
         <p>Plan field work and keep a dated history of what you did and observed.</p>
-        <small>Diary entries are saved in this browser. Due reminders appear here when you open the diary.</small>
+        <small>Diary entries are saved privately to your account. Due reminders appear here when you open the diary.</small>
       </div>
       {error && <p className="error" role="alert">{error}</p>}
       <form className="panel" onSubmit={add}>
@@ -109,7 +112,7 @@ export default function SmartFarmDiary() {
           </select></label>
         </div>
         <label>Notes<textarea name="notes" maxLength={1000} rows={3} placeholder="What did you do, notice or plan?"/></label>
-        <button className="primary">Save diary entry</button>
+        <button className="primary" disabled={saving}>{saving?'Saving…':'Save diary entry'}</button>
       </form>
       <section className="panel">
         <label>Show field<select value={fieldFilter} onChange={event => setFieldFilter(event.target.value)}>
@@ -121,6 +124,7 @@ export default function SmartFarmDiary() {
           <span><b>{dueToday}</b> due today</span>
           <span><b>{pending.length - overdue - dueToday}</b> upcoming</span>
         </div>
+        {entries.length===250 && <p className="muted">Showing your 250 most recent entries.</p>}
         <h3>Planned work</h3>
         {pending.length ? <ul className="diary-list">{pending.map(renderEntry)}</ul> : <p>No planned tasks.</p>}
         <h3>Field history</h3>
