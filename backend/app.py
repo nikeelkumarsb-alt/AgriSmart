@@ -1,12 +1,73 @@
-from flask import Flask, request, jsonify
+from flask import Flask, request, jsonify, g
 from flask_cors import CORS
-import sqlite3, os, requests
-from datetime import datetime
+from flask_limiter import Limiter
+from flask_limiter.util import get_remote_address
+from werkzeug.middleware.proxy_fix import ProxyFix
+from google.oauth2 import id_token
+from google.auth.transport.requests import Request as GoogleRequest
+from google.auth.exceptions import GoogleAuthError, TransportError
+from cachecontrol import CacheControl
+import math, os, requests, time
 from market_fertilizers import market_matches
 
 app=Flask(__name__)
-CORS(app)
-DB=os.environ.get("DATABASE_PATH", "/tmp/agrismart.db")
+app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
+allowed_origins = os.environ.get("CORS_ORIGINS", "https://agrismart-ja5o.onrender.com,http://localhost:5173").split(",")
+CORS(app, resources={r"/api/*": {"origins": [origin.strip() for origin in allowed_origins if origin.strip()]}},
+     methods=["GET", "POST", "OPTIONS"], allow_headers=["Authorization", "Content-Type"])
+if os.environ.get("RENDER") == "true":
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1)
+limiter = Limiter(get_remote_address, app=app, default_limits=["120 per minute"],
+                  storage_uri=os.environ.get("RATE_LIMIT_STORAGE_URI", "memory://"))
+project_id = os.environ.get("FIREBASE_PROJECT_ID", "").strip()
+google_request = GoogleRequest(session=CacheControl(requests.Session()))
+
+@app.before_request
+def protect_api():
+    if request.method == "OPTIONS" or request.endpoint == "health" or not request.path.startswith("/api/"):
+        return None
+    if request.path == "/api/farms" or request.path.startswith("/api/farms/"):
+        return jsonify(error="Farm profiles have moved to the private account workspace."), 410
+    scheme, _, token = request.headers.get("Authorization", "").partition(" ")
+    if scheme.lower() != "bearer" or not token or len(token) > 8192:
+        return jsonify(error="Sign in to use AgriSmart."), 401
+    if not project_id:
+        return jsonify(error="Authentication service is not configured."), 503
+    try:
+        claims = id_token.verify_firebase_token(token, google_request, audience=project_id)
+        uid = claims.get("sub")
+        auth_time = claims.get("auth_time")
+        if (claims.get("iss") != f"https://securetoken.google.com/{project_id}"
+                or not isinstance(uid, str) or not 1 <= len(uid) <= 128
+                or not isinstance(auth_time, (int, float)) or not math.isfinite(auth_time)
+                or auth_time > time.time()):
+            raise ValueError("Invalid Firebase claims")
+        if claims.get("email_verified") is not True:
+            return jsonify(error="Verify your email before using AgriSmart."), 403
+        g.uid = uid
+    except TransportError:
+        return jsonify(error="Authentication service is temporarily unavailable."), 503
+    except (GoogleAuthError, ValueError, TypeError):
+        return jsonify(error="Your session is invalid or expired. Sign in again."), 401
+    if request.method == "POST" and not isinstance(request.get_json(silent=True), dict):
+        return jsonify(error="A JSON object is required."), 400
+
+@app.after_request
+def secure_response(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Cache-Control"] = "no-store"
+    return response
+
+@app.errorhandler(413)
+def payload_too_large(_error):
+    return jsonify(error="Request body is too large."), 413
+
+@app.errorhandler(429)
+def rate_limited(_error):
+    return jsonify(error="Too many requests. Wait a moment and try again."), 429
+
 CROPS=[
 {"id":"rice","name":"Rice","scientific":"Oryza sativa","names":["Paddy","ಅಕ್ಕಿ","ಭತ್ತ","धान"],"soil":["clay","loamy","alluvial"],"ph":[5.5,7.0],"rain":[1000,2500],"water":"high","seasons":["kharif"]},
 {"id":"ragi","name":"Finger millet","scientific":"Eleusine coracana","names":["Ragi","ರಾಗಿ","मंडुआ","ರಾಗಿ ಬೆಳೆ"],"soil":["red","loamy","sandy"],"ph":[5,7.5],"rain":[500,1000],"water":"low","seasons":["kharif","rabi"]},
@@ -17,26 +78,48 @@ CROPS=[
 {"id":"tomato","name":"Tomato","scientific":"Solanum lycopersicum","names":["ಟೊಮೇಟೊ","टमाटर"],"soil":["loamy","sandy","red"],"ph":[5.5,7],"rain":[400,800],"water":"medium","seasons":["kharif","rabi","summer"]},
 {"id":"chickpea","name":"Chickpea","scientific":"Cicer arietinum","names":["Bengal gram","ಕಡಲೆ","चना"],"soil":["black","loamy","alluvial"],"ph":[6,8],"rain":[300,700],"water":"low","seasons":["rabi"]}]
 
-def conn():
- c=sqlite3.connect(DB); c.row_factory=sqlite3.Row; return c
-def init():
- with conn() as c:
-  c.execute("CREATE TABLE IF NOT EXISTS farms(id INTEGER PRIMARY KEY, farmer TEXT NOT NULL, location TEXT, soil_type TEXT, area REAL, crop TEXT, created_at TEXT)")
-def num(x):
- try:return float(x)
- except:return None
-init()
+SOILS = {"red", "black", "clay", "sandy", "loamy", "alluvial"}
+SEASONS = {"kharif", "rabi", "summer"}
+WATER = {"low", "medium", "high"}
+
+def num(value):
+    if isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    try:
+        number = float(value)
+    except (ValueError, OverflowError):
+        return None
+    return number if math.isfinite(number) else None
+
+def text(value, limit=200):
+    return value.strip() if isinstance(value, str) and len(value) <= limit else ""
+
+def valid_range(value, low, high):
+    return value is not None and low <= value <= high
+
+def valid_field(soil, season, water, ph, rain):
+    return (soil in SOILS and season in SEASONS and water in WATER
+            and valid_range(ph, 0, 14) and valid_range(rain, 0, 15000))
+
+def valid_soil(values):
+    return valid_range(values["ph"], 0, 14) and all(
+        valid_range(values[key], 0, 1000000) for key in ("n", "p", "k")
+    )
+
+def optional_number(data, key, low, high):
+    value = data.get(key)
+    return value in (None, "") or valid_range(num(value), low, high)
 
 @app.get("/api/health")
 def health(): return jsonify(status="ok",service="AgriSmart API")
 @app.get("/api/crops")
 def crops():
- q=request.args.get("q","").lower().strip()
+ q=text(request.args.get("q",""), 100).lower()
  return jsonify([c for c in CROPS if not q or q in c["name"].lower() or q in c["scientific"].lower() or any(q in n.lower() for n in c["names"])])
 @app.post("/api/recommend")
 def recommend():
- d=request.get_json(silent=True) or {}; soil=d.get("soil_type","").lower(); season=d.get("season","").lower(); water=d.get("water","").lower(); ph=num(d.get("ph")); rain=num(d.get("rainfall"))
- if not soil or not season or not water or ph is None or rain is None:return jsonify(error="Enter soil type, pH, rainfall, season and water availability."),400
+ d=request.get_json(silent=True) or {}; soil=text(d.get("soil_type")).lower(); season=text(d.get("season")).lower(); water=text(d.get("water")).lower(); ph=num(d.get("ph")); rain=num(d.get("rainfall"))
+ if not valid_field(soil, season, water, ph, rain):return jsonify(error="Enter soil type, pH, rainfall, season and water availability."),400
  out=[]
  for c in CROPS:
   score=25 if soil in c["soil"] else 0
@@ -52,13 +135,14 @@ def soil():
  d=request.get_json(silent=True) or {}; crop=next((c for c in CROPS if c["id"]==d.get("crop_id")),None)
  if not crop:return jsonify(error="Select a crop."),400
  v={k:num(d.get(k)) for k in ("n","p","k","ph")}
- if any(x is None for x in v.values()):return jsonify(error="Enter N, P, K and pH readings from a soil test."),400
+ if not valid_soil(v):return jsonify(error="Enter N, P, K and pH readings from a soil test."),400
  obs=[]
  for k,label in (("n","Nitrogen"),("p","Phosphorus"),("k","Potassium")):
   level="low" if v[k]<20 else "moderate" if v[k]<50 else "higher"
   obs.append(dict(name=label,level=level,message="Basic screening only; check lab units and interpretation."))
  return jsonify(crop=crop["name"],observations=obs,ph=dict(value=v["ph"],message="Within indicative crop pH range." if crop["ph"][0]<=v["ph"]<=crop["ph"][1] else "Outside indicative crop pH range."),guidance="Do not apply fertilizer from this screening. Follow the soil laboratory report and current local SAU/ICAR package of practices.")
 @app.get("/api/weather")
+@limiter.limit("12 per minute")
 def weather():
  lat=num(request.args.get("lat")); lon=num(request.args.get("lon"))
  if lat is None or lon is None or not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
@@ -112,10 +196,15 @@ def weather():
 @app.post("/api/field-recommend")
 def field_recommend():
  d=request.get_json(silent=True) or {}
- soil=str(d.get("soil_type","")).lower(); season=str(d.get("season","")).lower(); water=str(d.get("water","")).lower()
- ph=num(d.get("ph")); rain=num(d.get("rainfall")); forecast_rain=num(d.get("forecast_rain_7d")); temp=num(d.get("temperature")); location=str(d.get("location","")).strip()
- if not all([soil,season,water]) or ph is None or rain is None:
+ soil=text(d.get("soil_type")).lower(); season=text(d.get("season")).lower(); water=text(d.get("water")).lower()
+ ph=num(d.get("ph")); rain=num(d.get("rainfall")); forecast_rain=num(d.get("forecast_rain_7d")); temp=num(d.get("temperature")); location=text(d.get("location"), 150)
+ if not valid_field(soil, season, water, ph, rain):
   return jsonify(error="Soil type, pH, annual rainfall, season and water availability are required."),400
+ if not all(optional_number(d, key, lo, hi) for key, lo, hi in (
+  ("forecast_rain_7d",0,5000),("temperature",-90,70),("latitude",-90,90),("longitude",-180,180))):
+  return jsonify(error="Invalid weather context or coordinates."),400
+ if d.get("location") not in (None,"") and not location:
+  return jsonify(error="Location must be at most 150 characters."),400
  out=[]
  for crop in CROPS:
   parts={}
@@ -138,18 +227,21 @@ def field_recommend():
   if temp is not None: notes.append("Use local crop-stage temperature thresholds from the regional agricultural package.")
   out.append({**crop,"score":round(score),"score_breakdown":parts,"reasons":notes or ["Core soil, season and water inputs match the starter crop profile."]})
  out.sort(key=lambda x:x["score"],reverse=True)
- context={"location":location or None,"coordinates":{"latitude":num(d.get("latitude")),"longitude":num(d.get("longitude"))} if num(d.get("latitude")) is not None and num(d.get("longitude")) is not None else None,"forecast_rain_7d_mm":forecast_rain,"current_temperature_c":temp,"crop_history":d.get("crop_history") or None}
+ context={"location":location or None,"coordinates":{"latitude":num(d.get("latitude")),"longitude":num(d.get("longitude"))} if num(d.get("latitude")) is not None and num(d.get("longitude")) is not None else None,"forecast_rain_7d_mm":forecast_rain,"current_temperature_c":temp,"crop_history":text(d.get("crop_history"),500) or None}
  return jsonify(results=out[:5],context=context,disclaimer="Location and weather are contextual signals, not a validated district-level crop model. This starter dataset does not replace local crop calendars, soil testing or KVK/SAU advice.")
 @app.post("/api/fertilizer-advice")
 def fertilizer_advice():
  d=request.get_json(silent=True) or {}
  crop=next((x for x in CROPS if x["id"]==d.get("crop_id")),None)
- stage=str(d.get("stage","")).strip(); symptom=str(d.get("symptom","none")).strip()
+ stage=text(d.get("stage")); symptom=text(d.get("symptom","none"))
  vals={k:num(d.get(k)) for k in ("n","p","k","ph")}
- if not crop or not stage or any(v is None for v in vals.values()):
+ if not crop or stage not in ("seedling","vegetative","flowering","fruiting / grain filling","maturity") or not valid_soil(vals):
   return jsonify(error="Select a crop and growth stage, and enter soil-test NPK and pH values."),400
- if any(v<0 for v in vals.values()): return jsonify(error="Soil-test values cannot be negative."),400
- rain=num(d.get("forecast_rain_7d")); irrigation=str(d.get("irrigation","unknown"))
+ if not optional_number(d,"forecast_rain_7d",0,5000):
+  return jsonify(error="Forecast rainfall must be a valid non-negative number."),400
+ rain=num(d.get("forecast_rain_7d")); irrigation=text(d.get("irrigation","unknown"))
+ if irrigation not in ("low","medium","high","rainfed","unknown"):
+  return jsonify(error="Invalid irrigation option."),400
  signals=[]
  if vals["n"]<20: signals.append("N is below the prototype screening threshold; confirm lab units and the soil-test rating.")
  elif vals["n"]>80: signals.append("N is high in this simple screening; avoid adding nitrogen without a local recommendation.")
@@ -159,24 +251,17 @@ def fertilizer_advice():
  elif vals["k"]>80: signals.append("K is high in this simple screening; avoid adding potassium without a local recommendation.")
  if not crop["ph"][0]<=vals["ph"]<=crop["ph"][1]: signals.append("Measured pH is outside this crop's broad starter range; investigate pH before nutrient correction.")
  symptom_map={"yellow_old":"Yellowing on older leaves can have several causes, including N shortage, waterlogging or root stress; confirm before treatment.","yellow_young":"Yellowing on young leaves can have several causes, including micronutrient or root/pH issues; confirm before treatment.","leaf_edges":"Leaf-edge scorch can be related to K, salinity, heat or water stress; it is not a diagnosis.","purple":"Purple coloration can be linked to P availability, cold roots or varietal traits; confirm before treatment.","spots":"Leaf spots may be disease, pest or abiotic injury; fertilizer alone may not solve it.","wilting":"Wilting can indicate water stress, root damage or vascular disease; check soil moisture and roots first.","none":"No visible symptoms reported."}
- symptom_note=symptom_map.get(symptom,"Symptoms need field inspection; this questionnaire cannot diagnose disease.")
+ if symptom not in symptom_map:
+  return jsonify(error="Invalid symptom option."),400
+ symptom_note=symptom_map[symptom]
  weather_note="No forecast rainfall supplied; check local forecast before application."
  if rain is not None:
   weather_note=("Rain outlook is high: avoid applying soluble fertilizer immediately before heavy rain because of runoff/leaching risk." if rain>=25 else "Rain outlook is low: confirm soil moisture and irrigation before applying nutrients." if rain<5 else "Check the application label and local forecast; avoid application before heavy rain.")
  products, market_note = market_matches(d.get("lab_ratings"))
  return jsonify(market_products=products,market_note=market_note,crop=crop["name"],stage=stage,soil_test=vals,health_observation=symptom_note,screening_signals=signals,weather_guidance=weather_note,irrigation=irrigation,action_plan=["Confirm the soil-test units, sampling depth and report date with the laboratory.","Inspect the whole plant, roots and field pattern; use a KVK/plant clinic for suspected disease or pest damage.","Choose a nutrient only when a soil test or validated crop-stage recommendation supports it.","Follow the product label and current district/state package of practices for dose, timing, PPE and waiting periods."],safety_note="This is a screening and comparison aid, not a fertilizer prescription or plant-disease diagnosis. No dose is calculated because crop variety, area, soil-test method, target yield and regional recommendations are not yet verified.")
-@app.get("/api/farms")
-def farms():
- with conn() as c: rows=c.execute("SELECT * FROM farms ORDER BY id DESC").fetchall()
- return jsonify([dict(x) for x in rows])
-@app.post("/api/farms")
-def add_farm():
- d=request.get_json(silent=True) or {}; name=str(d.get("farmer","")).strip()
- if not name:return jsonify(error="Farmer name is required."),400
- with conn() as c: cur=c.execute("INSERT INTO farms(farmer,location,soil_type,area,crop,created_at) VALUES(?,?,?,?,?,?)",(name,d.get("location",""),d.get("soil_type",""),num(d.get("area")),d.get("crop",""),datetime.now().isoformat(timespec="minutes")))
- return jsonify(id=cur.lastrowid,message="Farm profile saved."),201
-@app.delete("/api/farms/<int:fid>")
-def delete_farm(fid):
- with conn() as c: cur=c.execute("DELETE FROM farms WHERE id=?",(fid,))
- return (jsonify(message="Deleted"),200) if cur.rowcount else (jsonify(error="Not found"),404)
+@app.route("/api/farms", methods=["GET", "POST"])
+@app.route("/api/farms/<int:fid>", methods=["GET", "DELETE"])
+def retired_farms(fid=None):
+    return jsonify(error="Farm profiles have moved to the private account workspace."), 410
+
 if __name__=="__main__": app.run(host="0.0.0.0",port=int(os.environ.get("PORT",5000)))

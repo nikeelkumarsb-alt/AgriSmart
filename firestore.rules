@@ -1,0 +1,58 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Each verified account owns the farm profiles and diary documents under its UID.
+    // Server timestamps track record creation. Diary dates are local calendar dates.
+    function isOwner(uid) {
+      return request.auth != null && request.auth.uid == uid
+        && request.auth.token.email_verified == true;
+    }
+
+    function text(value, min, max) {
+      return value is string && value.size() >= min && value.size() <= max;
+    }
+
+    function validDate(value) {
+      return text(value, 10, 10)
+        && value.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$');
+    }
+
+    function validFarm(data) {
+      let keys = ['farmer', 'location', 'soil_type', 'area', 'crop', 'createdAt'];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys)
+        && text(data.farmer, 1, 100) && text(data.location, 0, 150)
+        && data.soil_type in ['red','black','clay','sandy','loamy','alluvial']
+        && (data.area == null || (data.area is number && data.area >= 0 && data.area <= 1000000))
+        && text(data.crop, 0, 100) && data.createdAt is timestamp;
+    }
+
+    function validDiary(data) {
+      let keys = ['field','crop','date','activity','notes','plan','done','completedDate','createdAt'];
+      return data.keys().hasAll(keys) && data.keys().hasOnly(keys)
+        && text(data.field, 1, 80) && text(data.crop, 0, 80) && validDate(data.date)
+        && data.activity in ['Sowing','Irrigation','Fertilizer','Crop observation','Harvest','Other']
+        && text(data.notes, 0, 1000) && data.plan is bool && data.done is bool
+        && ((!data.done && data.completedDate == '') || (data.plan && data.done && validDate(data.completedDate)))
+        && data.createdAt is timestamp;
+    }
+
+    match /users/{uid}/farms/{farmId} {
+      allow get, delete: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 250;
+      allow create: if isOwner(uid) && validFarm(request.resource.data)
+        && request.resource.data.createdAt == request.time;
+      // Profile editing is not part of the current client; deletion and creation are supported.
+    }
+
+    match /users/{uid}/diary/{entryId} {
+      allow get, delete: if isOwner(uid);
+      allow list: if isOwner(uid) && request.query.limit <= 250;
+      allow create: if isOwner(uid) && validDiary(request.resource.data)
+        && !request.resource.data.done && request.resource.data.createdAt == request.time;
+      // The only update is marking a pending task as complete.
+      allow update: if isOwner(uid) && validDiary(request.resource.data)
+        && resource.data.plan && !resource.data.done && request.resource.data.done
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['done','completedDate']);
+    }
+  }
+}
