@@ -29,3 +29,25 @@
 @media(max-width:760px){.account-shell{grid-template-columns:1fr;padding:24px 16px}.account-intro{padding:22px}.account-status{justify-content:flex-start}}
 
 .google-signin{width:100%;margin-top:12px;padding:12px;border:1px solid #c7d5c8;background:#fff;color:#234535;border-radius:8px;font-weight:700}.google-signin:hover{background:#edf4e9}.google-signin:disabled{opacity:.6;cursor:wait}
+
+/* Keep forms and navigation usable at intermediate and small viewport widths. */
+.brand{border:0;background:transparent;padding:0;text-align:left;flex-shrink:0}
+header{gap:14px}
+nav{min-width:0;overflow-x:auto;scrollbar-width:thin}
+nav button{white-space:nowrap;flex-shrink:0}
+.workspace,.columns>*{min-width:0}
+.heading p,.muted{color:#56695d}
+button:focus-visible,a:focus-visible,summary:focus-visible{outline:3px solid #285b39;outline-offset:3px}
+.primary:disabled{opacity:.65;cursor:wait}
+.check-row{display:flex;flex-direction:row;align-items:flex-start;gap:10px;font-size:13px;line-height:1.45}
+.check-row input{width:17px;height:17px;flex-shrink:0;accent-color:#285b39;margin:2px 0}
+.hero-compact{min-height:180px;padding:24px 6%}
+.hero-compact h1{font-size:30px}
+.hero-compact .hero-art{height:155px}
+.farm{flex-wrap:wrap}
+.farm span{overflow-wrap:anywhere}
+.account-panel .password-control{display:flex;align-items:center;gap:8px;margin-top:6px}
+.account-panel .password-control input{margin:0;flex:1}
+.password-toggle{border:1px solid #dce5dc;border-radius:7px;background:#fff;padding:10px;color:#285b39;font-weight:600;white-space:nowrap}
+@media(max-width:1150px){header{height:auto;padding:12px 4%;flex-wrap:wrap}nav{order:3;width:100%;padding-bottom:4px}.account-status{margin-left:auto}}
+@media(max-width:520px){.fields,.fields.three{grid-template-columns:minmax(0,1fr)}.hero-compact{min-height:auto;padding:18px 22px}.hero-compact h1{font-size:26px}.hero-compact p{font-size:13px}.account-status{gap:5px}.account-status .status{font-size:10px}.account-signout{padding:7px 9px}}

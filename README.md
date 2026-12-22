@@ -3,13 +3,12 @@
 React + Vite frontend and Flask API prototype.
 
 ## Features
-- Starter crop shortlist using soil type, pH, annual rainfall, season and water availability.
-- Whole-field crop matching endpoint accepts location and optional live weather context (current temperature and 7-day rainfall) alongside soil/season/water inputs.
+- Crop Matching combines soil type, pH, annual rainfall, season and water availability with optional field location and user-selected weather context.
 - Fertilizer comparison workflow screens soil-test NPK/pH, crop growth stage, reported plant symptoms and optional 7-day rainfall, then compares lab-formulated, organic and synthetic fertilizer approaches with pros, cons and safe next steps.
 - Crop-name search with selected regional names.
 - Basic NPK/pH screening with guidance to use verified soil-test interpretations.
-- Open-Meteo weather lookup.
-- Verified Firebase email/password accounts with password reset and session sign-out.
+- Open-Meteo weather lookup with MET Norway fallback.
+- Verified Firebase email/password and Google sign-in, with password reset and session sign-out.
 - Private Firestore farm profiles and farm diary entries with owner-only rules. Each view shows the most recent 250 records.
 
 ## Local development
