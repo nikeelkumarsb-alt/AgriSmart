@@ -9,6 +9,7 @@ from google.auth.exceptions import GoogleAuthError, TransportError
 from cachecontrol import CacheControl
 import math, os, requests, time
 from market_fertilizers import market_matches
+from weather_fallback import met_forecast
 
 app=Flask(__name__)
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024
@@ -156,11 +157,18 @@ def weather():
    "daily":"weather_code,temperature_2m_max,temperature_2m_min,apparent_temperature_max,apparent_temperature_min,precipitation_sum,rain_sum,precipitation_probability_max,sunrise,sunset,uv_index_max,et0_fao_evapotranspiration",
    "timezone":"auto","forecast_days":7
   }
-  r=requests.get("https://api.open-meteo.com/v1/forecast",params=params,timeout=20)
-  r.raise_for_status()
-  data=r.json()
-  if "current" not in data or "daily" not in data or "hourly" not in data:
-   return jsonify(error="Weather provider returned incomplete data. Please retry."),502
+  try:
+   r=requests.get("https://api.open-meteo.com/v1/forecast",params=params,timeout=10,
+                  headers={"User-Agent":"AgriSmart/1.0 (https://github.com/nikeelkumarsb-alt/AgriSmart)"})
+   r.raise_for_status()
+   data=r.json()
+   if not all(key in data for key in ("current", "daily", "hourly")):
+    raise ValueError("Incomplete forecast")
+   data["source"]="Open-Meteo"
+  except (requests.RequestException, ValueError) as error:
+   status=getattr(getattr(error,"response",None),"status_code",None)
+   app.logger.warning("Open-Meteo unavailable (status=%s); switching to MET Norway",status)
+   data=met_forecast(lat,lon)
   # These are hourly variables, not supported current request variables.
   # Copy the observation for the current timestamp into the current object
   # so the existing UI can render rain chance, UV and visibility consistently.
@@ -188,9 +196,10 @@ def weather():
   return jsonify(data)
  except requests.Timeout:
   return jsonify(error="Weather request timed out. Please try again."),504
- except requests.HTTPError:
-  return jsonify(error="Weather provider rejected the request. Please retry in a moment."),502
- except (requests.RequestException, ValueError):
+ except requests.HTTPError as error:
+  app.logger.warning("Weather fallback unavailable (status=%s)",getattr(error.response,"status_code",None))
+  return jsonify(error="Weather providers are temporarily unavailable. Please retry in a moment."),503
+ except (requests.RequestException, ValueError, KeyError, TypeError):
   return jsonify(error="Weather service is temporarily unavailable. Check your connection and retry."),503
 
 @app.post("/api/field-recommend")

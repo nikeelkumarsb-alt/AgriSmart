@@ -6,6 +6,7 @@ import {
 import { auth } from './firebase';
 
 const genericError = 'Could not complete the request. Check your details or try again in a moment.';
+const verificationHelp = 'Look for a message from noreply@agrismart-nikeel-2026.firebaseapp.com. Check Spam and mark the email as Not spam if found.';
 
 export default function Account({ children }) {
   const [session, setSession] = useState(undefined);
@@ -33,7 +34,7 @@ export default function Account({ children }) {
       } else if (mode === 'signup') {
         const result = await createUserWithEmailAndPassword(auth, email.trim(), password);
         await sendEmailVerification(result.user);
-        setMessage('Check your inbox and verify your email address.');
+        setMessage('Verification email sent. Check your inbox and Spam folder.');
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
@@ -56,12 +57,12 @@ export default function Account({ children }) {
     try {
       if (action === 'resend') {
         await sendEmailVerification(session.user);
-        setMessage('Verification email sent.');
+        setMessage('Verification email sent. Check your inbox and Spam folder.');
       } else {
         await session.user.reload();
         await session.user.getIdToken(true);
         setSession({ user: session.user, verified: session.user.emailVerified });
-        if (!session.user.emailVerified) setError('Email is not verified yet. Check your inbox and spam folder.');
+        if (!session.user.emailVerified) setError('Email is not verified yet. Check your inbox and Spam folder, then mark the message as Not spam.');
       }
     } catch {
       setError(genericError);
@@ -95,7 +96,7 @@ export default function Account({ children }) {
       {!auth ? <><h2>Account service unavailable</h2><p>AgriSmart authentication is being configured. Try again later.</p></>
         : session === undefined ? <p role="status">Checking your session…</p>
         : session ? <>
-          <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p>
+          <h2>Verify your email</h2><p>Open the verification link sent to {session.user.email} and return here.</p><p className="muted">{verificationHelp}</p>
           <button className="primary" disabled={busy} onClick={() => verify('refresh')}>I've verified my email</button>
           <button className="account-link" disabled={busy} onClick={() => verify('resend')}>Resend email</button>
           <button className="account-link" onClick={logout}>Sign out</button>
