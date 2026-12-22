@@ -14,6 +14,7 @@ export default function Account({ children }) {
   const [mode, setMode] = useState('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
@@ -40,6 +41,7 @@ export default function Account({ children }) {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
       setPassword('');
+      setShowPassword(false);
     } catch (err) {
       if (mode === 'reset' && err.code === 'auth/user-not-found') {
         setMessage('If an account exists for that email, you will receive a password reset link.');
@@ -95,6 +97,7 @@ export default function Account({ children }) {
     setMessage('');
     setMode('login');
     setPassword('');
+    setShowPassword(false);
     try {
       await signOut(auth);
     } catch {
@@ -124,7 +127,7 @@ export default function Account({ children }) {
           <h2>{mode === 'signup' ? 'Create your account' : mode === 'reset' ? 'Reset your password' : 'Welcome back'}</h2>
           <form onSubmit={submit}>
             <label>Email address<input autoComplete="email" type="email" maxLength={254} required value={email} onChange={e => setEmail(e.target.value)}/></label>
-            {mode !== 'reset' && <label>Password<input type="password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength={mode === 'signup' ? 12 : undefined} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)}/></label>}
+            {mode !== 'reset' && <label>Password<span className="password-control"><input type={showPassword?'text':'password'} aria-label="Password" autoComplete={mode === 'signup' ? 'new-password' : 'current-password'} minLength={mode === 'signup' ? 12 : undefined} maxLength={128} required value={password} onChange={e => setPassword(e.target.value)}/><button className="password-toggle" type="button" aria-label={showPassword?'Hide password':'Show password'} aria-pressed={showPassword} onClick={()=>setShowPassword(v=>!v)}>{showPassword?'Hide':'Show'}</button></span></label>}
             {mode === 'signup' && <p className="muted">Use at least 12 characters.</p>}
             <button className="primary" disabled={busy}>{busy ? 'Please wait…' : mode === 'signup' ? 'Create account' : mode === 'reset' ? 'Send reset link' : 'Sign in'}</button>
           </form>

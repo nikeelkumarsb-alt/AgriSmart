@@ -19,19 +19,37 @@ test('register, verify, save private records, log out and reset password', async
   const email = 'farmer-' + testInfo.project.name + '@example.com';
   await page.route('http://127.0.0.1:5000/api/**', async route => {
     const path = new URL(route.request().url()).pathname;
-    await route.fulfill({ json: path.endsWith('/crops') ? [] : { status: 'ok' } });
+    if(path.endsWith('/field-recommend')){
+      const data=route.request().postDataJSON();
+      expect(data.ph).toBe('6.5');
+      expect(data.rainfall).toBe('750');
+      expect(data).not.toHaveProperty('n');
+      await route.fulfill({ json: {results:[{id:'rice',name:'Rice',score:82,reasons:['Field matches basic requirements'],score_breakdown:{soil:25,pH:20,annual_rainfall:10,season:15,water:10}}]} });
+    }else{
+      await route.fulfill({ json: path.endsWith('/crops') ? [] : { status: 'ok' } });
+    }
   });
   await page.goto('/');
   await expect(page.getByRole('heading', { name: 'Welcome back' })).toBeVisible();
   await page.getByRole('button', { name: 'Create an account' }).click();
   await page.getByLabel('Email address').fill(email);
   await page.getByLabel('Password', { exact: true }).fill(password);
+  await page.getByRole('button',{name:'Show password'}).click();
+  await expect(page.getByLabel('Password',{exact:true})).toHaveAttribute('type','text');
+  await page.getByRole('button',{name:'Hide password'}).click();
   await page.getByRole('button', { name: 'Create account', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Verify your email' })).toBeVisible();
   const verify = await getEmailAction(request, email, 'VERIFY_EMAIL');
   expect((await request.get(verify)).ok()).toBeTruthy();
   await page.getByRole('button', { name: "I've verified my email" }).click();
   await expect(page.getByText('Grow smarter.')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Find suitable crops'})).toBeVisible();
+  await expect(page.getByRole('button',{name:'Farm Intelligence',exact:true})).toHaveCount(0);
+  await page.getByLabel('Soil pH').fill('6.5');
+  await page.getByLabel('Annual rainfall (mm)').fill('750');
+  await page.getByRole('button',{name:'Analyse field & recommend crops ↗'}).click();
+  await expect(page.getByText('Rice — 82% indicative fit')).toBeVisible();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
   await page.getByRole('button', { name: 'My Farm', exact: true }).first().click();
   await page.getByLabel('Farmer name').fill('Test farmer ' + testInfo.project.name);
   await page.getByLabel('Village / district').fill('Test village');
